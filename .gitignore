@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Data & logs
+data/*.db
+data/*.mmdb
+logs/*.log
+
+# Secrets
+.env
+
+# IDE
+.vscode/
+.idea/

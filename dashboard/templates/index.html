@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Honeypot Security Dashboard</title>
+  <meta name="description" content="Real-time SSH honeypot monitoring dashboard — track attack attempts, credentials, geolocation, and command activity.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+  <style>
+    /* ── Design tokens ──────────────────────────────────────────────── */
+    :root {
+      --bg:          #060b14;
+      --bg2:         #0c1524;
+      --surface:     #0f1e30;
+      --surface2:    #162436;
+      --border:      #1e3450;
+      --border2:     #254060;
+      --text:        #dce8f8;
+      --text-muted:  #5a7a9a;
+      --text-dim:    #3d5a78;
+
+      --accent:      #38bdf8;
+      --accent-glow: rgba(56,189,248,.18);
+      --danger:      #f87171;
+      --danger-glow: rgba(248,113,113,.15);
+      --success:     #34d399;
+      --success-glow:rgba(52,211,153,.15);
+      --warning:     #fbbf24;
+      --warning-glow:rgba(251,191,36,.15);
+      --purple:      #a78bfa;
+      --purple-glow: rgba(167,139,250,.15);
+
+      --radius:  10px;
+      --radius-lg: 16px;
+      --shadow: 0 4px 24px rgba(0,0,0,.4);
+    }
+
+    /* ── Reset & base ───────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Subtle grid texture */
+    body::before {
+      content: '';
+      position: fixed; inset: 0;
+      background-image:
+        linear-gradient(rgba(56,189,248,.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(56,189,248,.025) 1px, transparent 1px);
+      background-size: 40px 40px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* ── Scrollbar ──────────────────────────────────────────────────── */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: var(--bg2); }
+    ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
+
+    /* ── Header ─────────────────────────────────────────────────────── */
+    header {
+      position: sticky; top: 0; z-index: 100;
+      background: rgba(9,18,30,.85);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
+      padding: .9rem 2rem;
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 1rem;
+    }
+
+    .brand {
+      display: flex; align-items: center; gap: .75rem;
+    }
+    .brand-icon {
+      width: 36px; height: 36px;
+      background: linear-gradient(135deg, #38bdf8 0%, #a78bfa 100%);
+      border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1.1rem;
+      box-shadow: 0 0 16px rgba(56,189,248,.35);
+      flex-shrink: 0;
+    }
+    .brand-text { font-size: 1.05rem; font-weight: 700; letter-spacing: -.01em; }
+    .brand-text span { color: var(--accent); }
+
+    .header-right {
+      display: flex; align-items: center; gap: 1.25rem;
+    }
+
+    /* Live pulse indicator */
+    .live-pill {
+      display: flex; align-items: center; gap: .45rem;
+      background: rgba(52,211,153,.1);
+      border: 1px solid rgba(52,211,153,.25);
+      border-radius: 20px;
+      padding: .3rem .75rem;
+      font-size: .72rem; font-weight: 600;
+      color: var(--success);
+      text-transform: uppercase; letter-spacing: .08em;
+    }
+    .pulse-dot {
+      width: 7px; height: 7px;
+      background: var(--success);
+      border-radius: 50%;
+      animation: pulse-anim 2s ease-in-out infinite;
+    }
+    @keyframes pulse-anim {
+      0%,100% { box-shadow: 0 0 0 0 rgba(52,211,153,.5); }
+      50%      { box-shadow: 0 0 0 5px rgba(52,211,153,0); }
+    }
+
+    .refresh-info { color: var(--text-muted); font-size: .8rem; }
+    #lastUpdate { color: var(--accent); }
+
+    /* ── Main layout ─────────────────────────────────────────────────── */
+    main {
+      position: relative; z-index: 1;
+      padding: 1.75rem 2rem;
+      max-width: 1500px;
+      margin: 0 auto;
+    }
+
+    section-label {
+      display: block;
+      font-size: .7rem; font-weight: 600;
+      text-transform: uppercase; letter-spacing: .12em;
+      color: var(--text-dim);
+      margin-bottom: .75rem;
+      margin-top: 1.75rem;
+    }
+    section-label:first-of-type { margin-top: 0; }
+
+    /* ── Stat cards ──────────────────────────────────────────────────── */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 1rem;
+    }
+
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 1.35rem 1.5rem;
+      position: relative;
+      overflow: hidden;
+      transition: transform .2s, border-color .2s, box-shadow .2s;
+      cursor: default;
+    }
+    .stat-card:hover {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow);
+    }
+    /* Coloured top-border accent */
+    .stat-card::before {
+      content: '';
+      position: absolute; top: 0; left: 0; right: 0;
+      height: 2px;
+    }
+    .stat-card.today::before  { background: var(--warning); box-shadow: 0 0 12px var(--warning); }
+    .stat-card.total::before  { background: var(--accent);  box-shadow: 0 0 12px var(--accent);  }
+    .stat-card.ips::before    { background: var(--success); box-shadow: 0 0 12px var(--success); }
+    .stat-card.cmds::before   { background: var(--purple);  box-shadow: 0 0 12px var(--purple);  }
+    .stat-card.sessions::before { background: #fb923c;      box-shadow: 0 0 12px #fb923c; }
+
+    /* Glow blob */
+    .stat-card::after {
+      content: '';
+      position: absolute; bottom: -20px; right: -20px;
+      width: 80px; height: 80px;
+      border-radius: 50%;
+      opacity: .25;
+      filter: blur(20px);
+    }
+    .stat-card.today::after  { background: var(--warning); }
+    .stat-card.total::after  { background: var(--accent);  }
+    .stat-card.ips::after    { background: var(--success); }
+    .stat-card.cmds::after   { background: var(--purple);  }
+    .stat-card.sessions::after { background: #fb923c; }
+
+    .stat-label {
+      font-size: .72rem; font-weight: 500;
+      text-transform: uppercase; letter-spacing: .08em;
+      color: var(--text-muted);
+    }
+    .stat-value {
+      font-size: 2.2rem; font-weight: 800;
+      line-height: 1.1;
+      margin-top: .3rem;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -.02em;
+      transition: color .4s;
+    }
+    .stat-card.today   .stat-value { color: var(--warning); }
+    .stat-card.total   .stat-value { color: var(--accent);  }
+    .stat-card.ips     .stat-value { color: var(--success); }
+    .stat-card.cmds    .stat-value { color: var(--purple);  }
+    .stat-card.sessions .stat-value { color: #fb923c; }
+
+    .stat-sub {
+      font-size: .73rem; color: var(--text-muted); margin-top: .2rem;
+    }
+
+    /* ── Timeline chart (full-width) ─────────────────────────────────── */
+    .timeline-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 1.25rem 1.5rem;
+    }
+    .card-header {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 1rem;
+    }
+    .card-title {
+      font-size: .82rem; font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase; letter-spacing: .07em;
+    }
+    .chart-wrap { position: relative; height: 180px; }
+
+    /* ── Charts grid ─────────────────────────────────────────────────── */
+    .charts-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 1rem;
+    }
+    .chart-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 1.25rem;
+      transition: border-color .2s;
+    }
+    .chart-card:hover { border-color: var(--border2); }
+    .chart-card .chart-wrap { height: 220px; }
+
+    /* ── Two-col layout ──────────────────────────────────────────────── */
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+    }
+    @media (max-width: 900px) {
+      .two-col { grid-template-columns: 1fr; }
+      .charts-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 640px) {
+      header { padding: .75rem 1rem; }
+      main { padding: 1rem; }
+      .stats-grid { grid-template-columns: 1fr 1fr; }
+    }
+
+    /* ── Table cards ─────────────────────────────────────────────────── */
+    .table-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      display: flex; flex-direction: column;
+    }
+    .table-card .card-header {
+      padding: .9rem 1.25rem;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 0;
+      flex-shrink: 0;
+    }
+    .table-scroll {
+      overflow-x: auto; overflow-y: auto;
+      max-height: 380px;
+      flex: 1;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+    th, td { padding: .6rem 1.1rem; text-align: left; border-bottom: 1px solid var(--border); }
+    th {
+      color: var(--text-muted); font-weight: 500; font-size: .72rem;
+      text-transform: uppercase; letter-spacing: .06em;
+      position: sticky; top: 0;
+      background: var(--surface);
+      z-index: 2;
+    }
+    tr:last-child td { border-bottom: none; }
+    tr { transition: background .15s; }
+    tr:hover td { background: rgba(56,189,248,.05); }
+
+    .mono { font-family: 'JetBrains Mono', Consolas, monospace; font-size: .78rem; }
+    .pw   { color: var(--danger); }
+    .ip   { color: var(--accent); }
+    .cmd  { color: var(--success); }
+
+    /* Badge */
+    .badge {
+      display: inline-block;
+      padding: .15rem .5rem;
+      border-radius: 4px;
+      font-size: .68rem; font-weight: 600;
+      text-transform: uppercase; letter-spacing: .06em;
+    }
+    .badge-danger  { background: var(--danger-glow);  color: var(--danger);  border: 1px solid rgba(248,113,113,.3); }
+    .badge-warning { background: var(--warning-glow); color: var(--warning); border: 1px solid rgba(251,191,36,.3); }
+    .badge-success { background: var(--success-glow); color: var(--success); border: 1px solid rgba(52,211,153,.3); }
+    .badge-accent  { background: var(--accent-glow);  color: var(--accent);  border: 1px solid rgba(56,189,248,.3); }
+
+    /* ── Alerts card ─────────────────────────────────────────────────── */
+    .alert-list { padding: .5rem 0; }
+    .alert-item {
+      display: flex; gap: .9rem; align-items: flex-start;
+      padding: .75rem 1.25rem;
+      border-bottom: 1px solid var(--border);
+      transition: background .15s;
+    }
+    .alert-item:last-child { border-bottom: none; }
+    .alert-item:hover { background: rgba(248,113,113,.04); }
+    .alert-icon {
+      width: 32px; height: 32px; border-radius: 8px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      font-size: .95rem;
+      background: var(--danger-glow);
+      border: 1px solid rgba(248,113,113,.25);
+    }
+    .alert-body { min-width: 0; flex: 1; }
+    .alert-ip   { font-family: 'JetBrains Mono', monospace; font-size: .8rem; color: var(--danger); font-weight: 500; }
+    .alert-meta { font-size: .73rem; color: var(--text-muted); margin-top: .1rem; }
+    .alert-empty { padding: 2rem; text-align: center; color: var(--text-dim); font-size: .85rem; }
+
+    /* ── Live feed ───────────────────────────────────────────────────── */
+    .feed-item {
+      display: flex; gap: .75rem; align-items: center;
+      padding: .55rem 1.25rem;
+      border-bottom: 1px solid var(--border);
+      transition: background .15s;
+      animation: slideIn .35s ease;
+    }
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateX(-8px); }
+      to   { opacity: 1; transform: none; }
+    }
+    .feed-item:last-child { border-bottom: none; }
+    .feed-dot {
+      width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+      background: var(--danger);
+      box-shadow: 0 0 6px var(--danger);
+    }
+    .feed-text { font-size: .8rem; min-width: 0; flex: 1; }
+    .feed-time { font-size: .7rem; color: var(--text-dim); flex-shrink: 0; }
+
+    /* ── Geo table country flag ──────────────────────────────────────── */
+    .country-cell { display: flex; align-items: center; gap: .5rem; }
+
+    /* ── Footer ──────────────────────────────────────────────────────── */
+    footer {
+      text-align: center;
+      padding: 2rem 1rem;
+      color: var(--text-dim);
+      font-size: .75rem;
+      position: relative; z-index: 1;
+      border-top: 1px solid var(--border);
+      margin-top: 1rem;
+    }
+
+    /* ── Skeleton loader ─────────────────────────────────────────────── */
+    .skeleton {
+      background: linear-gradient(90deg, var(--surface) 25%, var(--surface2) 50%, var(--surface) 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.6s infinite;
+      border-radius: 4px;
+    }
+    @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+    /* ── Number counter animation ────────────────────────────────────── */
+    .stat-value { transition: all .3s ease; }
+
+    /* ── Geo full-width ──────────────────────────────────────────────── */
+    .full-width { grid-column: 1 / -1; }
+
+    /* ── Row separators ──────────────────────────────────────────────── */
+    .mt { margin-top: 1rem; }
+  </style>
+</head>
+<body>
+
+<!-- ══ Header ═══════════════════════════════════════════════════════════ -->
+<header>
+  <div class="brand">
+    <div class="brand-icon">🛡️</div>
+    <div>
+      <div class="brand-text"><span>Honeypot</span> Security Dashboard</div>
+    </div>
+  </div>
+  <div class="header-right">
+    <div class="live-pill">
+      <span class="pulse-dot"></span>
+      Live
+    </div>
+    <div class="refresh-info">
+      Refresh every {{ refresh_seconds }}s &nbsp;·&nbsp; Last update: <span id="lastUpdate">—</span>
+    </div>
+  </div>
+</header>
+
+<!-- ══ Main ══════════════════════════════════════════════════════════════ -->
+<main>
+
+  <!-- Stat cards -->
+  <section-label>Overview</section-label>
+  <div class="stats-grid">
+    <div class="stat-card today">
+      <div class="stat-label">Attacks Today</div>
+      <div class="stat-value" id="statToday">—</div>
+      <div class="stat-sub">login attempts in 24 h</div>
+    </div>
+    <div class="stat-card total">
+      <div class="stat-label">Total Attempts</div>
+      <div class="stat-value" id="statTotal">—</div>
+      <div class="stat-sub">all-time captured</div>
+    </div>
+    <div class="stat-card ips">
+      <div class="stat-label">Unique IPs</div>
+      <div class="stat-value" id="statIps">—</div>
+      <div class="stat-sub">distinct attackers seen</div>
+    </div>
+    <div class="stat-card cmds">
+      <div class="stat-label">Commands Logged</div>
+      <div class="stat-value" id="statCommands">—</div>
+      <div class="stat-sub">shell interactions</div>
+    </div>
+    <div class="stat-card sessions">
+      <div class="stat-label">Sessions</div>
+      <div class="stat-value" id="statSessions">—</div>
+      <div class="stat-sub">shell sessions opened</div>
+    </div>
+  </div>
+
+  <!-- Timeline -->
+  <section-label>Attack Volume — Last 24 Hours</section-label>
+  <div class="timeline-card">
+    <div class="chart-wrap">
+      <canvas id="chartTimeline"></canvas>
+    </div>
+  </div>
+
+  <!-- Top-N charts -->
+  <section-label>Top Attackers &amp; Credentials</section-label>
+  <div class="charts-grid">
+    <div class="chart-card">
+      <div class="card-header">
+        <span class="card-title">Top Usernames</span>
+        <span class="badge badge-accent">attempts</span>
+      </div>
+      <div class="chart-wrap"><canvas id="chartUsernames"></canvas></div>
+    </div>
+    <div class="chart-card">
+      <div class="card-header">
+        <span class="card-title">Top Passwords</span>
+        <span class="badge badge-danger">captured</span>
+      </div>
+      <div class="chart-wrap"><canvas id="chartPasswords"></canvas></div>
+    </div>
+    <div class="chart-card">
+      <div class="card-header">
+        <span class="card-title">Top Attacker IPs</span>
+        <span class="badge badge-warning">hits</span>
+      </div>
+      <div class="chart-wrap"><canvas id="chartIps"></canvas></div>
+    </div>
+    <div class="chart-card">
+      <div class="card-header">
+        <span class="card-title">Top Countries</span>
+        <span class="badge badge-success">origins</span>
+      </div>
+      <div class="chart-wrap"><canvas id="chartCountries"></canvas></div>
+    </div>
+  </div>
+
+  <!-- Live feed + Alerts -->
+  <section-label>Live Activity &amp; Alerts</section-label>
+  <div class="two-col">
+
+    <!-- Recent attempts live feed -->
+    <div class="table-card">
+      <div class="card-header">
+        <span class="card-title">⚡ Recent Login Attempts</span>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Time (UTC)</th>
+              <th>IP Address</th>
+              <th>Username</th>
+              <th>Password</th>
+              <th>Location</th>
+            </tr>
+          </thead>
+          <tbody id="recentTable"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Alerts -->
+    <div class="table-card">
+      <div class="card-header">
+        <span class="card-title">🚨 Brute-Force Alerts</span>
+        <span class="badge badge-danger" id="alertCount">0</span>
+      </div>
+      <div id="alertList" class="alert-list">
+        <div class="alert-empty">No alerts yet — system is monitoring.</div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Commands + Geo -->
+  <section-label>Shell Commands &amp; Geolocation</section-label>
+  <div class="two-col mt">
+
+    <!-- Commands table -->
+    <div class="table-card">
+      <div class="card-header">
+        <span class="card-title">💻 Recent Shell Commands</span>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Time (UTC)</th>
+              <th>IP Address</th>
+              <th>Command</th>
+            </tr>
+          </thead>
+          <tbody id="commandsTable"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Geo table -->
+    <div class="table-card">
+      <div class="card-header">
+        <span class="card-title">🌍 Geolocation Intelligence</span>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>IP Address</th>
+              <th>Country</th>
+              <th>City</th>
+              <th>Attempts</th>
+            </tr>
+          </thead>
+          <tbody id="geoTable"></tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+
+</main>
+
+<footer>
+  🛡️ Honeypot Security Monitoring Tool &nbsp;·&nbsp;
+  Defensive research only — run in isolated environments.
+</footer>
+
+<!-- ══ Scripts ════════════════════════════════════════════════════════════ -->
+<script>
+  const REFRESH_MS = {{ refresh_seconds }} * 1000;
+
+  /* ── Chart defaults ────────────────────────────────────────────── */
+  const GRID_COLOR   = 'rgba(30,52,80,.8)';
+  const TICK_COLOR   = '#5a7a9a';
+  const FONT_FAMILY  = "'Inter', system-ui, sans-serif";
+
+  Chart.defaults.font.family  = FONT_FAMILY;
+  Chart.defaults.font.size    = 11;
+  Chart.defaults.color        = TICK_COLOR;
+
+  const baseScales = {
+    x: { ticks: { color: TICK_COLOR, maxRotation: 35 }, grid: { color: GRID_COLOR } },
+    y: { ticks: { color: TICK_COLOR }, grid: { color: GRID_COLOR }, beginAtZero: true },
+  };
+
+  const charts = {};
+
+  /* ── Chart builders ────────────────────────────────────────────── */
+  function makeBar(id, labels, data, color, glowColor) {
+    const ctx = document.getElementById(id).getContext('2d');
+    if (charts[id]) charts[id].destroy();
+
+    charts[id] = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{
+          data,
+          backgroundColor: color,
+          borderRadius: 5,
+          borderSkipped: false,
+          hoverBackgroundColor: glowColor,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false }, tooltip: {
+          backgroundColor: '#0f1e30',
+          borderColor: '#1e3450',
+          borderWidth: 1,
+          titleColor: '#dce8f8',
+          bodyColor: '#5a7a9a',
+          cornerRadius: 8,
+        }},
+        scales: baseScales,
+        animation: { duration: 600, easing: 'easeOutQuart' },
+      },
+    });
+  }
+
+  function makeTimeline(labels, data) {
+    const ctx = document.getElementById('chartTimeline').getContext('2d');
+    if (charts['timeline']) charts['timeline'].destroy();
+
+    const gradient = ctx.createLinearGradient(0, 0, 0, 180);
+    gradient.addColorStop(0,   'rgba(248,113,113,.35)');
+    gradient.addColorStop(1,   'rgba(248,113,113,.0)');
+
+    charts['timeline'] = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [{
+          data,
+          fill: true,
+          backgroundColor: gradient,
+          borderColor: '#f87171',
+          borderWidth: 2,
+          pointBackgroundColor: '#f87171',
+          pointRadius: 3,
+          pointHoverRadius: 6,
+          tension: 0.4,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false }, tooltip: {
+          backgroundColor: '#0f1e30',
+          borderColor: '#1e3450',
+          borderWidth: 1,
+          titleColor: '#dce8f8',
+          bodyColor: '#5a7a9a',
+          cornerRadius: 8,
+          callbacks: {
+            title: (items) => items[0].label.slice(11, 16) + ' UTC',
+            label:  (item) => ` ${item.raw} attempt${item.raw !== 1 ? 's' : ''}`,
+          },
+        }},
+        scales: {
+          x: { ticks: { color: TICK_COLOR, maxTicksLimit: 12, maxRotation: 0 }, grid: { color: GRID_COLOR } },
+          y: { ticks: { color: TICK_COLOR, precision: 0 }, grid: { color: GRID_COLOR }, beginAtZero: true },
+        },
+        animation: { duration: 800, easing: 'easeOutQuart' },
+      },
+    });
+  }
+
+  /* ── Helpers ───────────────────────────────────────────────────── */
+  function fmtTime(iso) {
+    if (!iso) return '—';
+    return iso.replace('T', ' ').slice(0, 19);
+  }
+
+  function timeAgo(iso) {
+    if (!iso) return '';
+    const diff = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
+    if (diff < 60)   return `${diff}s ago`;
+    if (diff < 3600) return `${Math.floor(diff/60)}m ago`;
+    return `${Math.floor(diff/3600)}h ago`;
+  }
+
+  function escHtml(str) {
+    return String(str)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;')
+      .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  /* Animated number counter */
+  function animateCount(el, target) {
+    const start = parseInt(el.dataset.val || '0', 10);
+    el.dataset.val = target;
+    if (start === target) return;
+    const dur   = 600;
+    const steps = 30;
+    const delta = (target - start) / steps;
+    let   cur   = start, step = 0;
+    const id    = setInterval(() => {
+      step++;
+      cur += delta;
+      el.textContent = Math.round(step < steps ? cur : target).toLocaleString();
+      if (step >= steps) clearInterval(id);
+    }, dur / steps);
+  }
+
+  /* ── Main data loader ──────────────────────────────────────────── */
+  async function loadDashboard() {
+    try {
+      const [stats, recent, users, passwords, ips, countries, geo, commands, alerts, timeline, sessionStats] =
+        await Promise.all([
+          fetch('/api/stats').then(r => r.json()),
+          fetch('/api/recent').then(r => r.json()),
+          fetch('/api/usernames').then(r => r.json()),
+          fetch('/api/passwords').then(r => r.json()),
+          fetch('/api/ips').then(r => r.json()),
+          fetch('/api/countries').then(r => r.json()),
+          fetch('/api/geo').then(r => r.json()),
+          fetch('/api/commands').then(r => r.json()),
+          fetch('/api/alerts').then(r => r.json()),
+          fetch('/api/timeline').then(r => r.json()),
+          fetch('/api/session-stats').then(r => r.json()),
+        ]);
+
+      /* ── Stats ── */
+      animateCount(document.getElementById('statToday'),    stats.today_attempts   ?? 0);
+      animateCount(document.getElementById('statTotal'),    stats.total_attempts   ?? 0);
+      animateCount(document.getElementById('statIps'),      stats.unique_ips       ?? 0);
+      animateCount(document.getElementById('statCommands'), stats.total_commands   ?? 0);
+      animateCount(document.getElementById('statSessions'), sessionStats.total_sessions ?? 0);
+
+      /* ── Timeline ── */
+      const tlLabels = timeline.map(t => t.hour);
+      const tlData   = timeline.map(t => t.count);
+      makeTimeline(tlLabels, tlData);
+
+      /* ── Bar charts ── */
+      makeBar('chartUsernames',
+        users.map(u => u.username),
+        users.map(u => u.count),
+        'rgba(56,189,248,.7)', 'rgba(56,189,248,.95)');
+
+      makeBar('chartPasswords',
+        passwords.map(p => p.password.slice(0, 22)),
+        passwords.map(p => p.count),
+        'rgba(248,113,113,.7)', 'rgba(248,113,113,.95)');
+
+      makeBar('chartIps',
+        ips.map(i => i.ip_address),
+        ips.map(i => i.count),
+        'rgba(251,191,36,.7)', 'rgba(251,191,36,.95)');
+
+      makeBar('chartCountries',
+        countries.map(c => c.country),
+        countries.map(c => c.count),
+        'rgba(52,211,153,.7)', 'rgba(52,211,153,.95)');
+
+      /* ── Recent attempts table ── */
+      document.getElementById('recentTable').innerHTML =
+        recent.length
+          ? recent.map(r => `
+              <tr>
+                <td class="mono" style="color:var(--text-muted);font-size:.72rem">${fmtTime(r.timestamp)}</td>
+                <td class="mono ip">${escHtml(r.ip_address)}</td>
+                <td class="mono" style="color:var(--accent)">${escHtml(r.username)}</td>
+                <td class="mono pw">${escHtml(r.password)}</td>
+                <td style="color:var(--text-muted);font-size:.78rem">${escHtml([r.city, r.country].filter(Boolean).join(', ') || 'Unknown')}</td>
+              </tr>`).join('')
+          : '<tr><td colspan="5" style="text-align:center;color:var(--text-dim);padding:2rem">No attempts captured yet</td></tr>';
+
+      /* ── Commands table ── */
+      document.getElementById('commandsTable').innerHTML =
+        commands.length
+          ? commands.map(c => `
+              <tr>
+                <td class="mono" style="color:var(--text-muted);font-size:.72rem">${fmtTime(c.timestamp)}</td>
+                <td class="mono ip">${escHtml(c.ip_address)}</td>
+                <td class="mono cmd">${escHtml(c.command)}</td>
+              </tr>`).join('')
+          : '<tr><td colspan="3" style="text-align:center;color:var(--text-dim);padding:2rem">No commands logged yet</td></tr>';
+
+      /* ── Geo table ── */
+      document.getElementById('geoTable').innerHTML =
+        geo.length
+          ? geo.map(g => `
+              <tr>
+                <td class="mono ip">${escHtml(g.ip_address)}</td>
+                <td>${escHtml(g.country)}</td>
+                <td style="color:var(--text-muted)">${escHtml(g.city)}</td>
+                <td><span class="badge badge-danger">${g.count}</span></td>
+              </tr>`).join('')
+          : '<tr><td colspan="4" style="text-align:center;color:var(--text-dim);padding:2rem">No geo data yet</td></tr>';
+
+      /* ── Alerts panel ── */
+      const alertCountEl = document.getElementById('alertCount');
+      alertCountEl.textContent = alerts.length;
+      const alertList = document.getElementById('alertList');
+      if (alerts.length === 0) {
+        alertList.innerHTML = '<div class="alert-empty">🟢 No brute-force alerts — all quiet.</div>';
+      } else {
+        alertList.innerHTML = alerts.map(a => `
+          <div class="alert-item">
+            <div class="alert-icon">⚠️</div>
+            <div class="alert-body">
+              <div class="alert-ip">${escHtml(a.ip_address)}</div>
+              <div class="alert-meta">
+                <span class="badge badge-danger">${a.attempt_count} attempts</span>
+                &nbsp; ${timeAgo(a.timestamp)}
+              </div>
+            </div>
+          </div>`).join('');
+      }
+
+      /* ── Timestamp ── */
+      document.getElementById('lastUpdate').textContent = new Date().toLocaleTimeString();
+
+    } catch (err) {
+      console.error('Dashboard refresh error:', err);
+    }
+  }
+
+  /* ── Bootstrap ──────────────────────────────────────────────────── */
+  loadDashboard();
+  setInterval(loadDashboard, REFRESH_MS);
+</script>
+</body>
+</html>

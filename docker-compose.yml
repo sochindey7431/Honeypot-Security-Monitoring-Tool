@@ -1,0 +1,33 @@
+# Honeypot Security Monitoring Tool — Docker Compose
+#
+# SAFETY: Deploy ONLY on an isolated network (cloud VPS sandbox, lab VLAN,
+# or dedicated VM). NEVER on production servers or home networks.
+
+services:
+  honeypot:
+    build: .
+    container_name: ssh-honeypot
+    restart: unless-stopped
+    ports:
+      - "2222:2222"   # Fake SSH (intentionally exposed — isolate the host!)
+      - "5000:5000"   # Dashboard (restrict with firewall in production lab)
+    environment:
+      - HONEYPOT_SSH_PORT=2222
+      - HONEYPOT_DASHBOARD_PORT=5000
+      - HONEYPOT_ALERT_THRESHOLD=5
+      - HONEYPOT_ALERT_WINDOW_MINUTES=10
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+    volumes:
+      - honeypot_data:/app/data
+      - honeypot_logs:/app/logs
+    networks:
+      - honeypot_net
+
+volumes:
+  honeypot_data:
+  honeypot_logs:
+
+networks:
+  honeypot_net:
+    driver: bridge
